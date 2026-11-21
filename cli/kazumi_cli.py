@@ -159,6 +159,11 @@ def cmd_cast_status():
     return must("cast_status")
 
 
+def cmd_cast_seek(time: str):
+    """投屏端 seek，time 格式 H:MM:SS（如 0:00:00 从头播）。"""
+    return must("cast_seek", time=time, timeout=30.0)
+
+
 def cmd_cast_stop():
     return must("cast_stop")
 
@@ -316,7 +321,9 @@ def main():
     p_cast = sub.add_parser("cast")
     p_cast.add_argument("--wait", type=int, default=15)
     p_cast.add_argument("--prefer", default=None)
-    sub.add_parser("cast_status"); sub.add_parser("cast_stop")
+    sub.add_parser("cast_status")
+    p_cseek = sub.add_parser("cast_seek"); p_cseek.add_argument("time", help='H:MM:SS，如 0:00:00')
+    sub.add_parser("cast_stop")
 
     p_auto = sub.add_parser("auto")
     p_auto.add_argument("keyword")
@@ -363,6 +370,8 @@ def main():
             out = cmd_cast(wait_sec=args.wait, prefer=args.prefer)
         elif args.action == "cast_status":
             out = cmd_cast_status()
+        elif args.action == "cast_seek":
+            out = cmd_cast_seek(args.time)
         elif args.action == "cast_stop":
             out = cmd_cast_stop()
         elif args.action == "auto":

@@ -10,6 +10,8 @@ class CliDlnaService {
   DeviceManager? _deviceManager;
   DLNADevice? _currentDevice;
   StreamSubscription<Map<String, DLNADevice>>? _subscription;
+  String? _lastUrl;
+  String? _lastTitle;
 
   Future<void> _ensureSearching() async {
     if (_manager != null) return;
@@ -77,6 +79,8 @@ class CliDlnaService {
     await device.setUrl(url, title: title);
     await device.play();
     _currentDevice = device;
+    _lastUrl = url;
+    _lastTitle = title;
     // 轮询位置确认真实播放（参考 cast.py 的 RelTime 验证方法）
     await Future.delayed(const Duration(seconds: 3));
     final pos = await _safePosition(device);
@@ -94,6 +98,30 @@ class CliDlnaService {
     final d = _currentDevice;
     if (d == null) return {'casting': false};
     return {'casting': true, 'device': d.info.friendlyName};
+  }
+
+  /// 投屏端 seek。极米（Platinum renderer）的 REL_TIME Seek 会 200 但不生效，
+  /// 且同 URL 的 SetAVTransportURI 会被跳过导致断点续播。实测有效的做法是
+  /// Stop → SetAVTransportURI（置空 metadata 强制刷新）→ Play，
+  /// 播放位置从 0 开始。time 参数保留兼容（当前忽略）。
+  Future<Map<String, dynamic>> seekTo(String time) async {
+    final d = _currentDevice;
+    if (d == null) throw CliCommandException('当前没有投屏会话（先 cast）');
+    final url = _lastUrl;
+    if (url == null || url.isEmpty) {
+      throw CliCommandException('无投屏 URL 记录，无法重新拉起');
+    }
+    final title = _lastTitle;
+    try {
+      await d.stop();
+    } catch (_) {}
+    await Future.delayed(const Duration(milliseconds: 500));
+    await d.setUrl(url, title: title ?? '');
+    await Future.delayed(const Duration(milliseconds: 500));
+    await d.play();
+    await Future.delayed(const Duration(seconds: 3));
+    final pos = await _safePosition(d);
+    return {'seekTo': time, 'position': pos['RelTime']};
   }
 
   Future<Map<String, dynamic>> status() async {

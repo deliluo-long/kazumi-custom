@@ -185,13 +185,19 @@ class CliControlService {
         return _cast(req);
       case 'cast_status':
         return _dlna.status();
+      case 'cast_seek':
+        final t = req['time'] as String?;
+        if (t == null || t.isEmpty) {
+          throw CliCommandException('cast_seek 需要 time 参数（格式 H:MM:SS）');
+        }
+        return _dlna.seekTo(t);
       case 'cast_stop':
         return _dlna.stopCast();
       default:
         throw CliCommandException(
             '未知命令: $cmd。可用: ping/status/search/bangumi/wait_sources/'
             'sources/roads/open_video/wait_ready/play/pause/resume/stop/seek/'
-            'danmaku/quality/volume/cast/cast_status/cast_stop');
+            'danmaku/quality/volume/cast/cast_status/cast_seek/cast_stop');
     }
   }
 
