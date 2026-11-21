@@ -100,13 +100,38 @@ class CliDlnaService {
     return {'casting': true, 'device': d.info.friendlyName};
   }
 
-  /// 投屏端 seek。极米（Platinum renderer）的 REL_TIME Seek 会 200 但不生效，
-  /// 且同 URL 的 SetAVTransportURI 会被跳过导致断点续播。实测有效的做法是
-  /// Stop → SetAVTransportURI（置空 metadata 强制刷新）→ Play，
-  /// 播放位置从 0 开始。time 参数保留兼容（当前忽略）。
+  /// 投屏端 seek。实测结论（极米 Z6X / Platinum renderer）：
+  /// - 设备处于稳定 PLAYING 态且 TrackDuration 已上报时，REL_TIME Seek
+  ///   返回 200 且真实生效（SOAP 实测 01:06:00 精确命中）。
+  /// - 刚 SetAVTransportURI / 暂停态下发 Seek 会 200 但不生效——
+  ///   此时先 Stop → SetAVTransportURI → Play 拉起，等 3s 进入稳定
+  ///   播放态后再补一次 REL_TIME Seek。
+  /// 策略：先直接 Seek 并验证位置推进；无效则重拉媒体后补 Seek。
   Future<Map<String, dynamic>> seekTo(String time) async {
     final d = _currentDevice;
     if (d == null) throw CliCommandException('当前没有投屏会话（先 cast）');
+    final target = _normalizeTime(time);
+
+    // 策略 1：直接 REL_TIME Seek + 位置验证
+    try {
+      await d.seek(target);
+    } catch (_) {}
+    await Future.delayed(const Duration(seconds: 3));
+    final pos1 = await _safePosition(d);
+    final rel1 = pos1['RelTime'] ?? '';
+    if (_timeDiffSec(rel1, target).abs() <= 5) {
+      return {'seekTo': target, 'position': rel1, 'method': 'REL_TIME_seek'};
+    }
+
+    // Seek 200 但未生效 → 等待设备进入稳定播放态再补一次
+    await Future.delayed(const Duration(seconds: 3));
+    final pos2 = await _safePosition(d);
+    final rel2 = pos2['RelTime'] ?? '';
+    if (_timeDiffSec(rel2, target).abs() <= 5) {
+      return {'seekTo': target, 'position': rel2, 'method': 'REL_TIME_seek_retry'};
+    }
+
+    // 策略 2：回退重拉媒体（Stop → SetURI → Play），进入稳定态后补 Seek
     final url = _lastUrl;
     if (url == null || url.isEmpty) {
       throw CliCommandException('无投屏 URL 记录，无法重新拉起');
@@ -120,8 +145,46 @@ class CliDlnaService {
     await Future.delayed(const Duration(milliseconds: 500));
     await d.play();
     await Future.delayed(const Duration(seconds: 3));
-    final pos = await _safePosition(d);
-    return {'seekTo': time, 'position': pos['RelTime']};
+    try {
+      await d.seek(target);
+    } catch (_) {}
+    await Future.delayed(const Duration(seconds: 3));
+    final pos3 = await _safePosition(d);
+    return {
+      'seekTo': target,
+      'position': pos3['RelTime'],
+      'method': 'relaunch_seek',
+    };
+  }
+
+  /// 把 "H:MM:SS" / "HH:MM:SS" / 秒数 归一化为极米接受的 HH:MM:SS。
+  String _normalizeTime(String time) {
+    final t = time.trim();
+    if (t.contains(':')) {
+      final parts = t.split(':').map((p) => int.tryParse(p) ?? 0).toList();
+      while (parts.length < 3) {
+        parts.insert(0, 0);
+      }
+      final h = parts[0], m = parts[1], s = parts[2];
+      String two(int v) => v.toString().padLeft(2, '0');
+      return '${two(h)}:${two(m)}:${two(s)}';
+    }
+    final total = int.tryParse(t) ?? 0;
+    final h = total ~/ 3600, m = (total % 3600) ~/ 60, s = total % 60;
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(h)}:${two(m)}:${two(s)}';
+  }
+
+  /// 解析 HH:MM:SS 为秒；解析失败返回 -99999（视为不匹配）。
+  int _timeDiffSec(String a, String b) {
+    int parse(String t) {
+      final m = RegExp(r'(\d+):(\d+):(\d+)').firstMatch(t);
+      if (m == null) return -99999;
+      return int.parse(m.group(1)!) * 3600 +
+          int.parse(m.group(2)!) * 60 +
+          int.parse(m.group(3)!);
+    }
+    return parse(a) - parse(b);
   }
 
   Future<Map<String, dynamic>> status() async {
