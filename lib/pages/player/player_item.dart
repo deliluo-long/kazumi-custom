@@ -648,7 +648,9 @@ class _PlayerItemState extends State<PlayerItem>
           title: bangumiTitle,
           album: videoPageController.isOfflineMode
               ? videoPageController.offlinePluginName
-              : videoPageController.currentPlugin.name,
+              : (videoPageController.isDirectMode
+                  ? '直连播放'
+                  : videoPageController.currentPlugin.name),
           artist: episodeRef.displayTitle,
           duration: playerController.playback.duration,
           playing: playerController.playback.playing,

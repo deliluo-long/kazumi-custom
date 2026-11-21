@@ -12,6 +12,7 @@ import 'package:kazumi/pages/player/controller/player_super_resolution.dart';
 import 'package:kazumi/request/apis/danmaku_api.dart';
 import 'package:kazumi/pages/video/video_controller.dart';
 import 'package:kazumi/pages/video/video_playback_args.dart';
+import 'package:kazumi/pages/video/video_playback_args.dart';
 import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
 import 'package:kazumi/repositories/collect_repository.dart';
@@ -159,6 +160,11 @@ class CliControlService {
           plugin: req['plugin'] as String?,
           road: (req['road'] as num?)?.toInt(),
         );
+      case 'play_url':
+        return _playUrl(
+          url: req['url'] as String? ?? '',
+          title: req['title'] as String?,
+        );
       case 'wait_ready':
         return _waitReady(
           timeoutSec: (req['timeout'] as num?)?.toInt() ?? 60,
@@ -196,8 +202,9 @@ class CliControlService {
       default:
         throw CliCommandException(
             '未知命令: $cmd。可用: ping/status/search/bangumi/wait_sources/'
-            'sources/roads/open_video/wait_ready/play/pause/resume/stop/seek/'
-            'danmaku/quality/volume/cast/cast_status/cast_seek/cast_stop');
+            'sources/roads/open_video/play_url/wait_ready/play/pause/resume/'
+            'stop/seek/danmaku/quality/volume/cast/cast_status/cast_seek/'
+            'cast_stop');
     }
   }
 
@@ -552,6 +559,77 @@ class CliControlService {
       'roadEpisodes': chosenRoad.data.length,
       'totalRoads': roads.length,
       'episodesFirstRoad': chosenRoad.data.length,
+      'videoPageAttached': _videoPageController != null,
+    };
+  }
+
+  /// kazumi-custom: 直连播放任意 URL 或本地文件。跳过番剧详情页与
+  /// 插件解析，直接打开视频页（DirectVideoPlaybackArgs）。虚拟
+  /// BangumiItem 用 id=0，不写入观看历史。
+  Future<dynamic> _playUrl({
+    required String url,
+    String? title,
+  }) async {
+    if (url.trim().isEmpty) {
+      throw CliCommandException('play_url 需要 url 参数（HTTP(S) 链接或本地绝对路径）');
+    }
+    final trimmed = url.trim();
+    final isLocal = !trimmed.startsWith('http://') &&
+        !trimmed.startsWith('https://') &&
+        !trimmed.startsWith('rtmp://') &&
+        !trimmed.startsWith('rtsp://');
+    if (isLocal && !File(trimmed).existsSync()) {
+      throw CliCommandException('本地文件不存在: $trimmed');
+    }
+    final navigator = rootNavigatorKey.currentState;
+    if (navigator == null) {
+      throw CliCommandException('导航器未就绪（App 还没启动完成）');
+    }
+    final displayTitle = (title != null && title.isNotEmpty)
+        ? title
+        : (isLocal
+            ? trimmed.split(Platform.pathSeparator).last
+            : Uri.tryParse(trimmed)?.pathSegments.lastOrNull ?? trimmed);
+
+    final virtualBangumi = BangumiItem(
+      id: 0,
+      type: 2,
+      name: displayTitle,
+      nameCn: displayTitle,
+      summary: 'CLI 直连播放',
+      airDate: '',
+      airWeekday: 0,
+      rank: 0,
+      images: const {},
+      tags: const [],
+      alias: const [],
+      ratingScore: 0,
+      votes: 0,
+      votesCount: const [],
+      info: '',
+    );
+
+    _videoPageController = null;
+    _playerController = null;
+    final navFuture = navigator.context.pushNamed(
+      '/video/',
+      arguments: DirectVideoPlaybackArgs(
+        bangumiItem: virtualBangumi,
+        title: displayTitle,
+        videoUrl: trimmed,
+        isLocal: isLocal,
+      ),
+    );
+    final attachDeadline = DateTime.now().add(const Duration(seconds: 15));
+    while (_videoPageController == null &&
+        DateTime.now().isBefore(attachDeadline)) {
+      await Future.delayed(const Duration(milliseconds: 100));
+    }
+    unawaited(navFuture.catchError((_) {}));
+    return {
+      'url': trimmed,
+      'isLocal': isLocal,
+      'title': displayTitle,
       'videoPageAttached': _videoPageController != null,
     };
   }

@@ -123,6 +123,12 @@ abstract class _VideoPageController with Store implements Disposable {
   @observable
   bool isOfflineMode = false;
 
+  // kazumi-custom: 直连播放模式（CLI play_url）。无插件上下文，
+  // changeEpisode 直接用 _directVideoUrl 初始化播放器。
+  bool isDirectMode = false;
+  String _directVideoUrl = '';
+  bool _directIsLocal = false;
+
   PlaybackHistoryIdentity? _playbackHistoryIdentity;
   final Map<int, DownloadEpisode> _offlineEpisodesByNumber = {};
   final Map<int, int> _offlineDisplayRoadToOriginalRoad = {};
@@ -172,6 +178,20 @@ abstract class _VideoPageController with Store implements Disposable {
           road: args.road,
           downloadedEpisodes: args.downloadedEpisodes,
         );
+      case DirectVideoPlaybackArgs():
+        // kazumi-custom: 直连播放——单"线路"单"集"，无插件上下文。
+        bangumiItem = args.bangumiItem;
+        title = args.title;
+        src = '';
+        isDirectMode = true;
+        _directVideoUrl = args.videoUrl;
+        _directIsLocal = args.isLocal;
+        roadList.clear();
+        roadList.add(Road(
+          name: '直连播放',
+          data: ['1'],
+          identifier: [args.title],
+        ));
     }
   }
 
@@ -436,6 +456,16 @@ abstract class _VideoPageController with Store implements Disposable {
       return;
     }
 
+    if (isDirectMode) {
+      await _changeDirectEpisode(
+        selection,
+        offset,
+        session: session,
+        playerController: playerController,
+      );
+      return;
+    }
+
     if (isOfflineMode) {
       await _changeOfflineEpisode(
         selection,
@@ -471,6 +501,50 @@ abstract class _VideoPageController with Store implements Disposable {
       session: session,
       playerController: playerController,
     );
+  }
+
+  /// kazumi-custom: 直连播放——把 _directVideoUrl 直接交给播放器内核，
+  /// 不经过插件/WebView 解析。HTTP(S) 与本地路径都支持。
+  Future<void> _changeDirectEpisode(
+    VideoEpisodeSelection selection,
+    int offset, {
+    required AsyncSession session,
+    required PlayerController playerController,
+  }) async {
+    final url = _directVideoUrl;
+    if (url.isEmpty) {
+      _failLoading('直连播放地址为空');
+      return;
+    }
+    _finishLoading();
+    KazumiLogger().i('VideoPageController: direct playback $url');
+
+    final params = PlaybackInitParams(
+      videoUrl: url,
+      offset: offset,
+      isLocalPlayback: _directIsLocal,
+      bangumiId: bangumiItem.id,
+      pluginName: 'direct',
+      episode: selection.episode,
+      danmakuEpisodeNumber: selection.episode,
+      pageUrl: '',
+      httpHeaders: const {},
+      adBlockerEnabled: false,
+      episodeTitle: title,
+      referer: '',
+      currentRoad: 0,
+      coverUrl: bangumiItem.images['large'],
+      bangumiName:
+          bangumiItem.nameCn.isNotEmpty ? bangumiItem.nameCn : bangumiItem.name,
+    );
+
+    final initialized = await playerController.init(params);
+    if (session.isActive && initialized) {
+      playingEpisode = selection;
+      unawaited(_loadPlaybackDanmaku(playerController, params, session));
+    } else if (session.isActive) {
+      _playbackSessions.cancel();
+    }
   }
 
   Future<void> _changeOfflineEpisode(

@@ -171,6 +171,19 @@ class _VideoPageState extends State<VideoPage>
   void _initOnlineMode() {
     videoPageController.historyOffset = 0;
 
+    // kazumi-custom: 直连模式无插件上下文，跳过历史进度与插件引用。
+    if (videoPageController.isDirectMode) {
+      _revealCurrentEpisode();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        changeEpisode(videoPageController.selectedEpisode.episode,
+            currentRoad: 0, offset: 0);
+      });
+      return;
+    }
+
     var progress = historyController.lastWatching(
         videoPageController.bangumiItem,
         videoPageController.currentPlugin.name);
@@ -523,7 +536,7 @@ class _VideoPageState extends State<VideoPage>
           selectedRoad: videoPageController.selectedEpisode.road,
           selectedEpisode: videoPageController.selectedEpisode.episode,
           downloads: downloads,
-          isOffline: videoPageController.isOfflineMode,
+          isOffline: videoPageController.isOfflineMode || videoPageController.isDirectMode,
           onEpisodeSelected: (episode, road) {
             if (episode == videoPageController.selectedEpisode.episode &&
                 road == videoPageController.selectedEpisode.road) {

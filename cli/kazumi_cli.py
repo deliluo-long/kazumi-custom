@@ -307,6 +307,10 @@ def main():
     p_open.add_argument("--plugin", default=None)
     p_open.add_argument("--road", type=int, default=None)
 
+    p_purl = sub.add_parser("play_url")
+    p_purl.add_argument("url", help="HTTP(S) 链接或本地文件绝对路径")
+    p_purl.add_argument("--title", default=None, help="显示标题")
+
     sub.add_parser("wait_ready")
     sub.add_parser("play"); sub.add_parser("pause")
     sub.add_parser("resume"); sub.add_parser("stop")
@@ -356,6 +360,11 @@ def main():
             out = cmd_roads()
         elif args.action == "open_video":
             out = cmd_open_video(args.plugin, args.road)
+        elif args.action == "play_url":
+            kwargs = {"url": args.url, "timeout": 60.0}
+            if args.title:
+                kwargs["title"] = args.title
+            out = must("play_url", **kwargs)
         elif args.action == "wait_ready":
             out = cmd_wait_ready()
         elif args.action == "play":    out = cmd_play()

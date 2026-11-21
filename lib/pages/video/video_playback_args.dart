@@ -41,3 +41,19 @@ class OfflineVideoPlaybackArgs extends VideoPlaybackArgs {
   final int road;
   final List<DownloadEpisode> downloadedEpisodes;
 }
+
+/// kazumi-custom: 直连播放参数（CLI play_url 通道）。
+/// 跳过插件/WebView 解析，直接把 HTTP(S) URL 或本地文件路径交给
+/// 播放器内核（media_kit 支持渐进式下载与 m3u8/mp4 直链）。
+class DirectVideoPlaybackArgs extends VideoPlaybackArgs {
+  const DirectVideoPlaybackArgs({
+    required super.bangumiItem,
+    required this.title,
+    required this.videoUrl,
+    this.isLocal = false,
+  });
+
+  final String title;
+  final String videoUrl;
+  final bool isLocal;
+}
