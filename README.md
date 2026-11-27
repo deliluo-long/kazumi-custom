@@ -1,13 +1,162 @@
 <div align=center>
 
-<h1>Kazumi</h1>
+<h1>Kazumi（二开定制版）</h1>
 
 <img src="assets/images/logo/logo_rounded.png" width=200></img>
 
-<a href="https://t.me/kazumi_app"><img src="https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white"></img></a>
-
 <img src="https://img.shields.io/badge/Flutter-03A9F4?style=for-the-badge&logo=flutter&logoColor=white"></img>
 <img src="https://img.shields.io/badge/Dart-00B4AB?style=for-the-badge&logo=Dart&logoColor=white"></img>
+<img src="https://img.shields.io/badge/基于上游_2.4.4-二次开发-blue"></img>
+
+</div>
+
+> **本仓库是 [Predidit/Kazumi](https://github.com/Predidit/Kazumi) 的二次开发版**，在上游基础上增加了**本地 CLI 控制服务**，实现"搜索 → 选源 → 播放 → 超分 → 弹幕 → DLNA 投屏"**全链路自动化**，可用脚本/语音助手/遥控场景驱动 Kazumi 播放。上游全部功能保留，以下两节是二开内容与 CLI 使用手册，上游原 README（功能列表 / 下载 / Q&A）在本文件后半部分。
+
+---
+
+## 二次开发内容
+
+基于上游 `2.4.4`（`version: 2.4.4+20404`），共 5 个定制提交：
+
+| 提交 | 内容 |
+|---|---|
+| `6b1f7c3` | **内置本地 CLI 控制服务**：新增 `lib/services/cli/cli_control_service.dart`，在 `127.0.0.1:18128` 监听一行一个 JSON 命令的 TCP 协议（仅回环地址，不对局域网暴露），覆盖搜索/选源/播放/超分/弹幕/音量/DLNA 投屏全部核心操作 |
+| `169e135` | **cast_seek 断点续播**：投屏 seek 支持重置断点续播，福音战士Q 全链路实测通过 |
+| `e8aca26` | **弹幕投屏能力边界说明**：DLNA 协议本身不支持弹幕叠加，投屏看弹幕的替代方案（Miracast）写入 `docs/danmaku-cast-limitation.md` |
+| `87a922e` | **cast_seek 改为 REL_TIME Seek 优先**：验证位置推进，兼容更多 DLNA 设备 |
+| `52f08c3` | **play_url 直连播放通道**：任意 HTTP(S) 链接或本地文件直接在 Kazumi 播放器打开（绕过插件搜索），`cli/kazumi_cli.py`、播放器页面 (`lib/pages/player/`、`lib/pages/video/`) 同步扩展 |
+
+**二开改动文件清单**：
+
+```
+cli/kazumi_cli.py                          # Python CLI 客户端（新增，408 行）
+lib/services/cli/cli_control_service.dart  # 本地 TCP 控制服务（新增）
+lib/services/player/cli_dlna_service.dart  # DLNA 投屏服务扩展（cast_seek/断点）
+lib/pages/player/player_item.dart          # 播放器接入控制服务
+lib/pages/video/video_controller.dart      # play_url 直连通道
+lib/pages/video/video_page.dart            # 播放页接入
+lib/pages/video/video_playback_args.dart   # 播放参数扩展
+docs/danmaku-cast-limitation.md            # 弹幕投屏边界文档（新增）
+```
+
+**架构一览**：
+
+```
+kazumi_cli.py (任意脚本/终端)
+      │ TCP 127.0.0.1:18128，一行一个 JSON
+      ▼
+CliControlService (Kazumi App 内，仅监听回环)
+      │ 直接调用 App 内部控制器
+      ▼
+搜索/选源 → 播放器 → Anime4K 超分 → 弹幕引擎 → DLNA 投屏(可选)
+```
+
+---
+
+## CLI 使用手册
+
+客户端：`cli/kazumi_cli.py`（Python 3.6+ 兼容，无第三方依赖，仅标准库）。
+
+**前提**：二开版 Kazumi App 已启动（控制服务随 App 启动，监听 `127.0.0.1:18128`）。
+
+### 基础
+
+```bash
+python cli/kazumi_cli.py ping          # 存活检测（App 未启动时连接被拒）
+python cli/kazumi_cli.py status        # 当前播放状态（番剧/剧集/进度/投屏状态）
+```
+
+### 搜索与选源
+
+```bash
+python cli/kazumi_cli.py search 进击的巨人        # 触发全部插件搜索
+python cli/kazumi_cli.py wait_sources            # 等待各插件搜索完成
+python cli/kazumi_cli.py sources                 # 查看各插件搜索结果
+python cli/kazumi_cli.py bangumi 55770           # 打开详情页并自动触发插件搜索
+python cli/kazumi_cli.py roads                   # 预查各插件播放线路（按清晰度评分）
+python cli/kazumi_cli.py open_video --plugin 樱都 --road 0   # 指定插件/线路播放
+```
+
+### 一键全链路
+
+```bash
+# 搜索 → 自动选最优源 → 播放 → 开超分(质量档) → 开弹幕 → 投屏到"极米"
+python cli/kazumi_cli.py auto 进击的巨人 --prefer-device 极米
+
+# 可选参数：
+#   --no-cast          不投屏，仅本机播放
+#   --no-danmaku       不开弹幕
+#   --quality off|efficiency|quality   超分档位（默认 quality）
+#   --episode 2        选第 2 集（默认第 1 集）
+#   --wait-cast 20     投屏发现等待秒数（默认 15）
+```
+
+### 播放控制
+
+```bash
+python cli/kazumi_cli.py play        # 播放
+python cli/kazumi_cli.py pause       # 暂停
+python cli/kazumi_cli.py resume      # 继续
+python cli/kazumi_cli.py stop        # 停止
+python cli/kazumi_cli.py seek 300    # 快进 300 秒
+python cli/kazumi_cli.py volume 80   # 音量 0-100
+```
+
+### 直连播放（play_url，二开新增）
+
+```bash
+# 任意 HTTP(S) 视频链接直接投进 Kazumi 播放器（无需插件匹配）
+python cli/kazumi_cli.py play_url "https://example.com/video.m3u8" --title "演示"
+
+# 本地文件（绝对路径）
+python cli/kazumi_cli.py play_url "D:\\movies\\movie.mp4" --title "本地电影"
+```
+
+### 弹幕 / 超分
+
+```bash
+python cli/kazumi_cli.py danmaku on|off|status|reload
+python cli/kazumi_cli.py quality off|efficiency|quality|status   # Anime4K 超分档位
+```
+
+### DLNA 投屏（二开增强）
+
+```bash
+python cli/kazumi_cli.py cast --wait 15 --prefer 极米   # 发现设备并投屏（--prefer 按名称偏好）
+python cli/kazumi_cli.py cast_status                    # 投屏状态
+python cli/kazumi_cli.py cast_seek 0:25:30              # 投屏端 seek 到 25分30秒（REL_TIME 优先，支持断点续播）
+python cli/kazumi_cli.py cast_stop                      # 停止投屏
+```
+
+> **弹幕与投屏的边界**：DLNA 协议不支持弹幕叠加，投屏画面无弹幕。需要弹幕+大屏时用 Miracast（系统级投屏），详见 `docs/danmaku-cast-limitation.md`。
+
+### 协议细节（供二次开发）
+
+- 传输：TCP `127.0.0.1:18128`，一行一个 JSON 请求，一行一个 JSON 响应
+- 请求格式：`{"cmd": "search", "keyword": "..."}`（参数直接平铺在顶层）
+- 响应格式：`{"ok": true, "data": ..., "error": null, "ms": 耗时毫秒}`
+- `play_url` 的 `url` 参数同时接受 `http(s)://` 与本地绝对路径
+
+---
+
+## 与上游的关系
+
+- **上游仓库**：https://github.com/Predidit/Kazumi （功能列表、规则生态、Q&A 见下文与上游文档）
+- **同步上游**：`git fetch upstream && git merge upstream/main`（本仓库已配好 upstream remote；当前上游最新 2.4.7，合并时注意 CLI 服务相关文件的冲突）
+- **Gitee 镜像**：https://gitee.com/dai-lilong/kazumi-custom （与 GitHub 同步推送）
+- 上游的规则生态（[KazumiRules](https://github.com/Predidit/KazumiRules)）与规则编写文档完全适用本仓库
+
+---
+
+<div align=center>
+
+<h2>以下为上游原 README</h2>
+
+</div>
+
+<h1>Kazumi（上游）</h1>
+
+<a href="https://t.me/kazumi_app"><img src="https://img.shields.io/badge/Telegram-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white"></img></a>
 
 <a href="https://trendshift.io/repositories/11432"><img src="https://trendshift.io/api/badge/trendshift/repositories/11432/yearly?language=Dart"></img></a>
 <a href="https://hellogithub.com/repository/Predidit/Kazumi" target="_blank"><img src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=68d824ea55ee4b07aba6fe1dd61ac939&claim_uid=J9Qu6aDd8LT1nU0"/></img></a>
